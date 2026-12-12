@@ -1,6 +1,6 @@
 # Student Attendance Management System
 
-A responsive college attendance application built with **Python Flask** and **MySQL**.
+A responsive college attendance application built with **Python Flask**, **SQLAlchemy**, and either **MySQL (Aiven)** or **PostgreSQL (Neon)**.
 
 ## Features
 - Faculty login and logout
@@ -18,8 +18,40 @@ A responsive college attendance application built with **Python Flask** and **My
 
 ## Requirements
 - Python 3.10+
-- MySQL 8+ (local MySQL or a hosted MySQL service such as Aiven)
+- MySQL 8+ for the existing Aiven database, or PostgreSQL for Neon
 - pip
+
+## Database configuration and Neon migration
+
+The application reads its database connection from `DATABASE_URL`.
+
+### Neon PostgreSQL
+
+1. Create or open the Neon project and production branch.
+2. Copy the PostgreSQL connection string from the Neon dashboard.
+3. Set Vercel's Production environment variable named `DATABASE_URL` to that connection string.
+4. Keep `sslmode=require` in the Neon connection string.
+5. Install dependencies with `pip install -r requirements.txt`. The psycopg 3 driver is included.
+
+Example URL format only (replace every placeholder):
+`postgresql://USER:PASSWORD@YOUR_NEON_HOST/DBNAME?sslmode=require`
+
+The app automatically selects SQLAlchemy's `postgresql+psycopg` driver for `postgres://` and `postgresql://` URLs. Existing `mysql+pymysql://` Aiven URLs remain supported during migration and rollback.
+
+### Preserve existing Aiven records
+
+Changing `DATABASE_URL` does not copy records. Before switching production traffic:
+
+1. Take a verified backup of the Aiven MySQL database.
+2. Keep Aiven running and unchanged.
+3. Migrate the MySQL schema and records into Neon PostgreSQL with a MySQL-to-PostgreSQL migration tool such as pgloader, reviewing type conversions and unsupported objects.
+4. Compare row counts for `faculty`, `student`, `student_access_code`, `login_throttle`, `subject`, and `attendance`. Verify foreign keys, unique constraints, IDs, and sequences.
+5. Test faculty login, student access-code lookup, attendance marking, reports, and CSV export against Neon.
+6. Pause writes during the final sync/cutover so records created after the initial export are not missed.
+7. Only after verification, update Vercel's Production `DATABASE_URL` to Neon and redeploy.
+8. Keep the Aiven database and backup until Neon is stable and a restore has been tested.
+
+Do not run the application against an empty Neon database and assume records have moved. The app's `db.create_all()` creates missing tables; it does not migrate or copy existing records.
 
 ## Run locally in VS Code
 
@@ -55,13 +87,13 @@ A responsive college attendance application built with **Python Flask** and **My
 5. Edit `.env`:
    - Set `SECRET_KEY` to a long random value.
    - Set `DATABASE_URL` to your database connection string.
-   - For the same Aiven database used by the deployed app, copy its MySQL connection details into the URL. Keep the `?ssl=true` query parameter.
+   - Set `DATABASE_URL` to either the Neon PostgreSQL URL or the existing Aiven MySQL URL.
    - Set `FACULTY_ADMIN_EMAIL` to the email of an existing faculty account if that account should manage faculty users.
    - Keep `ALLOW_FACULTY_REGISTRATION=false`.
    - Keep `COOKIE_SECURE=false` for local `http://127.0.0.1` development. The production HTTPS environment should use `COOKIE_SECURE=true`.
 
    Example URL format (replace every placeholder, do not use this literal example):
-   `mysql+pymysql://avnadmin:YOUR_PASSWORD@YOUR_HOST:YOUR_PORT/defaultdb?ssl=true`
+   `postgresql://USER:PASSWORD@YOUR_NEON_HOST/DBNAME?sslmode=require`
 
    If the database password contains URL-reserved characters such as `@`, `/`, `:`, or `#`, URL-encode the password before putting it in the connection string. Never paste database credentials into source code or commit the `.env` file.
 

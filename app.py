@@ -641,16 +641,40 @@ def database_health():
         db.session.execute(text("SELECT 1"))
         return jsonify({"status": "ok", "database": "connected"}), 200
     except Exception as exc:
-        # Avoid logging the exception message: database drivers may include
-        # host or connection details. The exception class is enough to
-        # correlate the failure with Vercel's runtime logs.
-        error_type = type(exc).__name__
-        app.logger.error("Database health check failed (exception_type=%s)", error_type)
+        # Inspect only a few safe keywords from the driver error. Never
+        # return or log the raw exception because it may contain connection data.
+        original = getattr(exc, "orig", exc)
+        message = str(original).lower()
+        error_type = type(original).__name__
+        sqlstate = getattr(original, "sqlstate", None)
+
+        if "password authentication failed" in message or "invalidpassword" in error_type.lower():
+            category = "authentication_failed"
+        elif "tenant or user not found" in message or "invalid user" in message:
+            category = "pooler_username_invalid"
+        elif "could not translate host" in message or "name or service not known" in message or "getaddrinfo failed" in message:
+            category = "dns_error"
+        elif "timeout" in message or "timed out" in message:
+            category = "connection_timeout"
+        elif "connection refused" in message:
+            category = "connection_refused"
+        elif "no route to host" in message or "network is unreachable" in message:
+            category = "network_unreachable"
+        elif "ssl" in message or "tls" in message:
+            category = "tls_error"
+        else:
+            category = "postgres_connection_error"
+
+        app.logger.error(
+            "Database health check failed (category=%s, exception_type=%s, sqlstate=%s)",
+            category, error_type, sqlstate or "none"
+        )
         db.session.rollback()
         return jsonify({
             "status": "error",
             "database": "unavailable",
-            "error_type": error_type,
+            "category": category,
+            "sqlstate": sqlstate,
         }), 503
     finally:
         db.session.remove()

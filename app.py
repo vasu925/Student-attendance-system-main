@@ -647,6 +647,9 @@ def database_health():
         raw_message = str(original)
         error_type = type(original).__name__
         sqlstate = getattr(original, "sqlstate", None)
+        root_cause = getattr(original, "__cause__", None) or getattr(original, "__context__", None)
+        root_cause_type = type(root_cause).__name__ if root_cause else None
+        root_cause_errno = getattr(root_cause, "errno", None) if root_cause else None
 
         # Redact all connection identifiers before returning a short
         # diagnostic. This lets us distinguish password, pooler and network
@@ -675,6 +678,8 @@ def database_health():
             category = "connection_timeout"
         elif "connection refused" in safe_message:
             category = "connection_refused"
+        elif "device or resource busy" in safe_message or "errno 16" in safe_message:
+            category = "socket_resource_busy"
         elif "no route to host" in safe_message or "network is unreachable" in safe_message:
             category = "network_unreachable"
         elif "ssl" in safe_message or "tls" in safe_message:
@@ -710,8 +715,15 @@ def database_health():
             "category": category,
             "exception_type": error_type,
             "sqlstate": sqlstate,
+            "root_cause_type": root_cause_type,
+            "root_cause_errno": root_cause_errno,
             "driver_message_redacted": safe_message,
-            "connection_config": connection_config,
+            "connection_config": {
+                **connection_config,
+                "database_is_postgres": url.database == "postgres",
+                "pooler_username_matches_project": url.username == "postgres.rbfrslxmsdtilhxesetj",
+                "pooler_host_matches_project_region": url.host == "aws-1-ap-south-1.pooler.supabase.com",
+            },
         }), 503
     finally:
         db.session.remove()

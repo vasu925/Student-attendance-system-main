@@ -1,6 +1,7 @@
 import os
-from urllib.parse import urlsplit
 from dotenv import load_dotenv
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
 load_dotenv()
 
@@ -28,8 +29,7 @@ class Config:
         "mysql+pymysql://root:password@localhost/student_attendance"
     )
 
-    # Supabase's PostgreSQL connection string is commonly supplied with the
-    # postgresql:// scheme. Use psycopg 3 explicitly.
+    # Normalize Supabase's URI and require TLS for hosted PostgreSQL.
     if SQLALCHEMY_DATABASE_URI.startswith("postgres://"):
         SQLALCHEMY_DATABASE_URI = SQLALCHEMY_DATABASE_URI.replace(
             "postgres://", "postgresql+psycopg://", 1
@@ -39,8 +39,19 @@ class Config:
             "postgresql://", "postgresql+psycopg://", 1
         )
 
+    database_url = make_url(SQLALCHEMY_DATABASE_URI)
+    if database_url.drivername.startswith("postgresql"):
+        query = dict(database_url.query)
+        query.setdefault("sslmode", "require")
+        query.setdefault("connect_timeout", "10")
+        SQLALCHEMY_DATABASE_URI = database_url.set(query=query).render_as_string(
+            hide_password=False
+        )
+
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Vercel functions are short-lived. Avoid reusing connections across
+    # invocations and prevent stale pooled connections.
     SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_pre_ping": True,
-        "pool_recycle": 300,
+        "poolclass": NullPool,
+        "connect_args": {"connect_timeout": 10},
     }

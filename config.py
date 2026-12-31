@@ -1,39 +1,48 @@
 import os
 from dotenv import load_dotenv
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
 
 load_dotenv()
 
 
 def _database_url():
+    # Prefer separate connection fields. URL.create safely handles passwords
+    # containing @, :, /, %, # and other reserved URL characters.
+    raw_password = os.getenv("SUPABASE_DB_PASSWORD")
+    if raw_password:
+        return URL.create(
+            "postgresql+psycopg",
+            username=os.getenv("SUPABASE_DB_USER", "postgres.rbfrslxmsdtilhxesetj"),
+            password=raw_password,
+            host=os.getenv("SUPABASE_DB_HOST", "aws-1-ap-south-1.pooler.supabase.com"),
+            port=int(os.getenv("SUPABASE_DB_PORT", "6543")),
+            database=os.getenv("SUPABASE_DB_NAME", "postgres"),
+            query={"sslmode": "require", "connect_timeout": "10"},
+        )
+
+    # Backwards compatibility for an already URL-encoded DATABASE_URL.
     raw = (os.getenv("DATABASE_URL") or "").strip()
     if not raw:
-        raise RuntimeError("DATABASE_URL is required. Set the Supabase PostgreSQL connection string.")
+        raise RuntimeError(
+            "Set SUPABASE_DB_PASSWORD or DATABASE_URL for the Supabase PostgreSQL connection."
+        )
 
-    # Accept Supabase's standard postgres:// and postgresql:// formats,
-    # but always use psycopg 3 explicitly.
     if raw.startswith("postgres://"):
         raw = "postgresql+psycopg://" + raw[len("postgres://"):]
     elif raw.startswith("postgresql://"):
         raw = "postgresql+psycopg://" + raw[len("postgresql://"):]
-    elif raw.startswith("postgresql+psycopg://"):
-        pass
-    else:
-        raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string. MySQL is no longer supported.")
+    elif not raw.startswith("postgresql+psycopg://"):
+        raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string.")
 
     url = make_url(raw)
-    if url.drivername != "postgresql+psycopg":
-        raise RuntimeError("DATABASE_URL must use the psycopg PostgreSQL driver.")
     if not url.host or not url.database or not url.username or not url.password:
-        raise RuntimeError("DATABASE_URL is incomplete. Check the Supabase host, database, username and password.")
+        raise RuntimeError("DATABASE_URL is incomplete. Check the Supabase connection details.")
 
-    # Supabase requires TLS. Transaction pooler connections are recommended
-    # for Vercel/serverless and do not support prepared statements.
     query = dict(url.query)
     query["sslmode"] = "require"
     query.setdefault("connect_timeout", "10")
-    return url.set(query=query).render_as_string(hide_password=False)
+    return url.set(query=query)
 
 
 class Config:
@@ -44,9 +53,8 @@ class Config:
     SQLALCHEMY_DATABASE_URI = _database_url()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    # Vercel functions are short-lived. Do not retain stale connections
-    # between invocations. Disable psycopg prepared statements for the
-    # Supabase transaction pooler (port 6543).
+    # Vercel functions are short-lived. Avoid stale pooled connections.
+    # Supabase transaction mode does not support prepared statements.
     SQLALCHEMY_ENGINE_OPTIONS = {
         "poolclass": NullPool,
         "connect_args": {

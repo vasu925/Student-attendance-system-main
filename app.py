@@ -8,13 +8,13 @@ import logging
 from urllib.request import Request, urlopen
 from datetime import date, datetime, timedelta
 
-from flask import Flask, Response, abort, flash, redirect, render_template, request, url_for, send_from_directory, session
+from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, url_for, send_from_directory, session
 from flask_login import (
     LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
-from sqlalchemy import UniqueConstraint, or_
+from sqlalchemy import UniqueConstraint, or_, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -628,8 +628,24 @@ def export_report():
     )
 
 
-with app.app_context():
-    db.create_all()
+@app.route("/health/db")
+def database_health():
+    """Minimal database connectivity probe; never expose connection details."""
+    try:
+        db.session.execute(text("SELECT 1"))
+        return jsonify({"status": "ok", "database": "connected"}), 200
+    except Exception:
+        app.logger.exception("Database health check failed")
+        db.session.rollback()
+        return jsonify({"status": "error", "database": "unavailable"}), 503
+
+
+# Supabase schema is provisioned separately. Do not run DDL on every
+# serverless cold start; this also avoids taking the whole app down during
+# initialization if the database has a brief connection interruption.
+if os.getenv("FLASK_DEBUG", "false").lower() == "true":
+    with app.app_context():
+        db.create_all()
 
 
 if __name__ == "__main__":

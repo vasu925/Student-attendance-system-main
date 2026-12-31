@@ -670,11 +670,30 @@ def database_health():
             category, error_type, sqlstate or "none"
         )
         db.session.rollback()
+        url = db.engine.url
+        password_value = url.password or ""
+        connection_config = {
+            "driver": url.drivername,
+            "database_configured": bool(url.database),
+            "username_configured": bool(url.username),
+            "password_configured": bool(password_value),
+            "password_placeholder_detected": (
+                "YOUR_DATABASE_PASSWORD" in password_value
+                or "YOUR-DATABASE-PASSWORD" in password_value
+                or "[YOUR" in password_value
+            ),
+            "host_configured": bool(url.host),
+            "supabase_pooler_host": bool(url.host and url.host.endswith("pooler.supabase.com")),
+            "port": url.port,
+            "sslmode": url.query.get("sslmode"),
+        }
         return jsonify({
             "status": "error",
             "database": "unavailable",
             "category": category,
+            "exception_type": error_type,
             "sqlstate": sqlstate,
+            "connection_config": connection_config,
         }), 503
     finally:
         db.session.remove()

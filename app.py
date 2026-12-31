@@ -644,23 +644,40 @@ def database_health():
         # Inspect only a few safe keywords from the driver error. Never
         # return or log the raw exception because it may contain connection data.
         original = getattr(exc, "orig", exc)
-        message = str(original).lower()
+        raw_message = str(original)
         error_type = type(original).__name__
         sqlstate = getattr(original, "sqlstate", None)
 
-        if "password authentication failed" in message or "invalidpassword" in error_type.lower():
+        # Redact all connection identifiers before returning a short
+        # diagnostic. This lets us distinguish password, pooler and network
+        # failures without disclosing the DSN or credentials.
+        url = db.engine.url
+        redacted_message = raw_message
+        for secret_part in (url.password, url.username, url.host):
+            if secret_part:
+                redacted_message = redacted_message.replace(secret_part, "[redacted]")
+        import re
+        redacted_message = re.sub(
+            r"postgres(?:ql)?(?:\+[a-z0-9_]+)?://[^\s'\"<>]+",
+            "postgresql://[redacted]",
+            redacted_message,
+            flags=re.IGNORECASE,
+        )
+        safe_message = redacted_message[:240].lower()
+
+        if "password authentication failed" in safe_message or "invalidpassword" in error_type.lower():
             category = "authentication_failed"
-        elif "tenant or user not found" in message or "invalid user" in message:
+        elif "tenant or user not found" in safe_message or "invalid user" in safe_message:
             category = "pooler_username_invalid"
-        elif "could not translate host" in message or "name or service not known" in message or "getaddrinfo failed" in message:
+        elif "could not translate host" in safe_message or "name or service not known" in safe_message or "getaddrinfo failed" in safe_message:
             category = "dns_error"
-        elif "timeout" in message or "timed out" in message:
+        elif "timeout" in safe_message or "timed out" in safe_message:
             category = "connection_timeout"
-        elif "connection refused" in message:
+        elif "connection refused" in safe_message:
             category = "connection_refused"
-        elif "no route to host" in message or "network is unreachable" in message:
+        elif "no route to host" in safe_message or "network is unreachable" in safe_message:
             category = "network_unreachable"
-        elif "ssl" in message or "tls" in message:
+        elif "ssl" in safe_message or "tls" in safe_message:
             category = "tls_error"
         else:
             category = "postgres_connection_error"
@@ -693,6 +710,7 @@ def database_health():
             "category": category,
             "exception_type": error_type,
             "sqlstate": sqlstate,
+            "driver_message_redacted": safe_message,
             "connection_config": connection_config,
         }), 503
     finally:

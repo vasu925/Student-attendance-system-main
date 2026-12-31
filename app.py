@@ -628,16 +628,32 @@ def export_report():
     )
 
 
+@app.route("/health")
+def application_health():
+    """Liveness probe. This endpoint does not require the database."""
+    return jsonify({"status": "ok", "service": "AttendEase"}), 200
+
+
 @app.route("/health/db")
 def database_health():
-    """Minimal database connectivity probe; never expose connection details."""
+    """Readiness probe with a safe diagnostic; never return credentials or DSNs."""
     try:
         db.session.execute(text("SELECT 1"))
         return jsonify({"status": "ok", "database": "connected"}), 200
-    except Exception:
-        app.logger.exception("Database health check failed")
+    except Exception as exc:
+        # Avoid logging the exception message: database drivers may include
+        # host or connection details. The exception class is enough to
+        # correlate the failure with Vercel's runtime logs.
+        error_type = type(exc).__name__
+        app.logger.error("Database health check failed (exception_type=%s)", error_type)
         db.session.rollback()
-        return jsonify({"status": "error", "database": "unavailable"}), 503
+        return jsonify({
+            "status": "error",
+            "database": "unavailable",
+            "error_type": error_type,
+        }), 503
+    finally:
+        db.session.remove()
 
 
 # Supabase schema is provisioned separately. Do not run DDL on every

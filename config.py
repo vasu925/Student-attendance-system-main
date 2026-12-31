@@ -23,9 +23,10 @@ class Config:
     ALLOW_FACULTY_REGISTRATION = os.getenv("ALLOW_FACULTY_REGISTRATION", "false").lower() == "true"
     FACULTY_ADMIN_EMAIL = os.getenv("FACULTY_ADMIN_EMAIL", "").strip().lower()
 
-    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL")
-    if not SQLALCHEMY_DATABASE_URI:
-        raise RuntimeError("Set DATABASE_URL to the Supabase PostgreSQL connection string.")
+    SQLALCHEMY_DATABASE_URI = os.getenv(
+        "DATABASE_URL",
+        "mysql+pymysql://root:password@localhost/student_attendance"
+    )
 
     # Supabase's PostgreSQL connection string is commonly supplied with the
     # postgresql:// scheme. Use psycopg 3 explicitly.

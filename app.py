@@ -722,7 +722,8 @@ def database_health():
                 **connection_config,
                 "database_is_postgres": url.database == "postgres",
                 "pooler_username_matches_project": url.username == "postgres.rbfrslxmsdtilhxesetj",
-                "pooler_host_matches_project_region": url.host == "aws-1-ap-south-1.pooler.supabase.com",
+                "pooler_host_region_label": (url.host or "").lower().rstrip(".").split(".")[0],
+                "pooler_host_matches_project_region": (url.host or "").lower().rstrip(".") == "aws-1-ap-south-1.pooler.supabase.com",
             },
         }), 503
     finally:
